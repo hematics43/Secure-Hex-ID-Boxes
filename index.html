@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Secure Hex ID Boxes with Headings</title>
+<style>
+  :root{ --bg:#0f1724; --box-size:120px; }
+  body{ margin:0;min-height:100vh; background:linear-gradient(180deg,var(--bg),#071021 120%); color:#e6eef8;font-family:sans-serif; padding:36px; display:flex; justify-content:center; }
+  .app{width:100%;max-width:960px;padding:24px; border-radius:14px;background:rgba(255,255,255,0.03); box-shadow:0 6px 20px rgba(0,0,0,0.5); text-align:center;}
+  h1{margin-top:0;color:#4dd;}
+  .controls{margin:20px 0;display:flex;flex-wrap:wrap;justify-content:center;gap:12px;}
+  .controls button{padding:10px 20px;font-size:15px;cursor:pointer;border:none;border-radius:6px;transition:0.2s;}
+  #addBtn{background:#38bdf8;color:#000;font-weight:bold;} #addBtn:hover{background:#0ea5e9;color:#fff;}
+  #infoBtn{background:#94a3b8;color:#000;} #infoBtn:hover{background:#64748b;color:#fff;}
+  #selectBtn{background:#facc15;color:#000;} #selectBtn.active{background:#f59e0b;color:#fff;}
+  #deleteSelected{background:#ef4444;color:#fff;display:none;} #deleteSelected:hover{background:#dc2626;}
+  #downloadBtn{background:#22c55e;color:#fff;} #downloadBtn:hover{background:#16a34a;}
+  #uploadBtn{background:#a855f7;color:#fff;} #uploadBtn:hover{background:#7e22ce;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--box-size),1fr));gap:12px;}
+  .box{width:var(--box-size);height:var(--box-size); border-radius:10px; display:flex;flex-direction:column; align-items:center;justify-content:center; position:relative;user-select:none; box-shadow:0 4px 14px rgba(0,0,0,0.4); color:#fff;font-size:12px;text-align:center;padding:6px; overflow:hidden;cursor:pointer;transition:0.2s;}
+  .box-heading{font-weight:bold;font-size:13px;margin-bottom:4px;}
+  .box-id{font-weight:bold;font-size:12px;}
+  .text-badge{position:absolute;top:6px;right:6px;width:18px;height:18px;border-radius:4px;background:#fff;color:#000;font-size:12px;display:flex;align-items:center;justify-content:center;cursor:pointer;}
+  .box.selected{outline:3px solid #facc15;transform:scale(1.05);}
+  .popup{position:fixed;top:50%;left:50%; transform:translate(-50%,-50%); background:#0f172a;color:#fff; padding:24px;border-radius:12px; box-shadow:0 0 25px rgba(0,200,255,0.8),0 0 60px rgba(0,200,255,0.4); z-index:200; max-width:420px;width:80%; text-align:center; animation:fadeIn 0.2s ease-in;}
+  .popup h3{margin-top:0;color:#4dd;} .popup button{margin-top:16px;padding:8px 14px;cursor:pointer;margin-right:10px;} .popup input{padding:6px;margin-top:12px;width:80%;}
+  @keyframes fadeIn{from{opacity:0;transform:translate(-50%,-40%);}to{opacity:1;transform:translate(-50%,-50%);}}
+  .editor{position:fixed;top:50%;left:50%; transform:translate(-50%,-50%); background:#1e293b;color:#fff; padding:20px;border-radius:10px; box-shadow:0 8px 30px rgba(0,0,0,0.7); z-index:300; width:340px; animation:fadeIn 0.2s ease-in;}
+  .editor textarea{width:100%;height:100px;border-radius:6px;padding:8px;} .editor input{margin-top:10px;padding:6px;width:100%;border-radius:6px;} .editor button{margin-top:10px;padding:6px 12px;}
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Secure Hex ID Boxes</h1>
+  <div class="controls">
+    <button id="addBtn">+ Add Box</button>
+    <button id="infoBtn">ℹ Instructions</button>
+    <button id="selectBtn">🔲 Select Mode</button>
+    <button id="deleteSelected">🗑 Delete Selected</button>
+    <button id="downloadBtn">⬇ Download JSON</button>
+    <button id="uploadBtn">⬆ Upload JSON</button>
+    <input type="file" id="fileInput" accept="application/json" style="display:none;">
+  </div>
+  <div id="grid" class="grid"></div>
+</div>
+
+<script>
+(async()=>{
+const grid = document.getElementById("grid");
+const addBtn=document.getElementById("addBtn");
+const infoBtn=document.getElementById("infoBtn");
+const selectBtn=document.getElementById("selectBtn");
+const deleteSelectedBtn=document.getElementById("deleteSelected");
+const downloadBtn=document.getElementById("downloadBtn");
+const uploadBtn=document.getElementById("uploadBtn");
+const fileInput=document.getElementById("fileInput");
+const STORAGE_KEY="secureHexBoxes";
+
+let boxesState=loadState();
+let hue=boxesState.length*47%360;
+let selectMode=false;
+
+// ---- Helpers ----
+function saveState(){localStorage.setItem(STORAGE_KEY,JSON.stringify(boxesState));}
+function loadState(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY))||[];}catch{return[];}}
+function hslToHex(h,s,l){l/=100;s/=100;const k=n=>(n+h/30)%12;const a=s*Math.min(l,1-l);const f=n=>l-a*Math.max(-1,Math.min(k(n)-3,Math.min(9-k(n),1)));return"#"+[f(0),f(8),f(4)].map(x=>Math.round(255*x).toString(16).padStart(2,"0")).join("");}
+function getLegibleTextColor(hex){const r=parseInt(hex.substr(1,2),16),g=parseInt(hex.substr(3,2),16),b=parseInt(hex.substr(5,2),16);return (0.2126*r+0.7152*g+0.0722*b)>150?"#000":"#fff";}
+function generateShortHexId(){return "#"+Math.floor(Math.random()*0xFFFFF).toString(16).toUpperCase().padStart(5,"0");}
+
+
+let instructionsPopup = null;
+
+function toggleInstructions() {
+  if (instructionsPopup) {
+    // Close if already open
+    instructionsPopup.remove();
+    instructionsPopup = null;
+    return;
+  }
+  
+  // Create popup
+  instructionsPopup = document.createElement("div");
+  instructionsPopup.className = "popup";
+  instructionsPopup.innerHTML = `
+    <h3>How to Use</h3>
+    <ul style="text-align:left; padding-left:20px;">
+      <li><b>+ Add Box</b>: Add a new box with unique ID and random color.</li>
+      <li><b>Optional Heading</b>: Edit a box and set a heading displayed on top.</li>
+      <li><b>Edit Box</b>: Click the ✎ icon on a box to edit heading, text, and optional password.</li>
+      <li><b>Password Protection</b>: Set a password for a box. Locked boxes show 🔒 and require password to view.</li>
+      <li><b>Select Mode</b>: Activate select mode to choose multiple boxes and delete them at once.</li>
+      <li><b>Delete Box</b>: Click a box and then 🗑 Delete to remove it individually.</li>
+      <li><b>Download JSON ⬇</b>: Export all boxes (heading, text, passwords) encrypted with a master password.</li>
+      <li><b>Upload JSON ⬆</b>: Import previously exported encrypted JSON (requires master password).</li>
+      <li><b>Colors</b>: Every box has a unique, colorful background for easy distinction.</li>
+    </ul>
+  `;
+  document.body.appendChild(instructionsPopup);
+}
+
+// Attach toggle to the button
+infoBtn.onclick = toggleInstructions;
+
+// ---- Crypto ----
+async function getKey(password){
+  const enc=new TextEncoder();
+  const keyMaterial=await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",salt:enc.encode("boxes_salt"),iterations:100000,hash:"SHA-256"},keyMaterial,{name:"AES-GCM",length:256},true,["encrypt","decrypt"]);
+}
+async function encryptJSON(data,password){
+  const key=await getKey(password);
+  const iv=crypto.getRandomValues(new Uint8Array(12));
+  const enc=new TextEncoder();
+  const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,enc.encode(JSON.stringify(data)));
+  const blob=new Uint8Array(cipher);
+  const combined=new Uint8Array(iv.length+blob.length);
+  combined.set(iv,0); combined.set(blob,iv.length);
+  return combined;
+}
+async function decryptJSON(buffer,password){
+  const key=await getKey(password);
+  const iv=buffer.slice(0,12);
+  const data=buffer.slice(12);
+  const dec=await crypto.subtle.decrypt({name:"AES-GCM",iv},key,data);
+  const decText=new TextDecoder().decode(dec);
+  return JSON.parse(decText);
+}
+
+// ---- UI ----
+function createBox(boxData){
+  const box=document.createElement("div");
+  box.className="box";
+  box.style.background=boxData.color;
+  box.style.color=getLegibleTextColor(boxData.color);
+  box.dataset.id=boxData.id;
+
+  if(boxData.heading){
+    const headingDiv=document.createElement("div");
+    headingDiv.className="box-heading";
+    headingDiv.textContent=boxData.heading;
+    box.appendChild(headingDiv);
+  }
+
+  const idDiv=document.createElement("div");
+  idDiv.className="box-id";
+  idDiv.textContent=boxData.uid+(boxData.password?" 🔒":"");
+  box.appendChild(idDiv);
+
+  const textBadge=document.createElement("div");
+  textBadge.className="text-badge";
+  textBadge.textContent="✎";
+  textBadge.addEventListener("click",e=>{
+    e.stopPropagation();
+    if(!selectMode) openEditor(boxData);
+  });
+
+  box.addEventListener("click",()=>{
+    if(selectMode){box.classList.toggle("selected");}
+    else{if(boxData.password){askPassword(boxData,box);}else{showPopup(boxData,box);}}
+  });
+
+  box.appendChild(textBadge);
+  grid.appendChild(box);
+}
+
+function askPassword(boxData,boxEl){
+  const popup=document.createElement("div"); popup.className="popup";
+  popup.innerHTML=`<h3>${boxData.uid} 🔒</h3><p>This box is password protected.</p><input type="password" id="pwInput" placeholder="Enter password"><br><button id="okBtn">Unlock</button><button id="cancelBtn">Cancel</button><p id="msg" style="color:#f55;"></p>`;
+  document.body.appendChild(popup);
+  popup.querySelector("#pwInput").focus();
+  popup.querySelector("#okBtn").onclick=()=>{const entered=popup.querySelector("#pwInput").value;if(entered===boxData.password){popup.remove();showPopup(boxData,boxEl);}else{popup.querySelector("#msg").textContent="Wrong password!";}};
+  popup.querySelector("#cancelBtn").onclick=()=>popup.remove();
+}
+
+function showPopup(boxData,boxEl){
+  const popup=document.createElement("div"); popup.className="popup";
+  popup.innerHTML=`<h3>${boxData.heading?boxData.heading:""} ${boxData.uid}</h3><p>${boxData.text?boxData.text.replace(/\n/g,"<br>"):"(no data)"}</p><button id="closePopup">Close</button><button id="deletePopup">🗑 Delete</button>`;
+  document.body.appendChild(popup);
+  popup.querySelector("#closePopup").onclick=()=>popup.remove();
+  popup.querySelector("#deletePopup").onclick=()=>{boxesState=boxesState.filter(b=>b.id!==boxData.id); saveState(); boxEl.remove(); popup.remove();};
+}
+
+function openEditor(boxData){
+  const editor=document.createElement("div"); editor.className="editor";
+  editor.innerHTML=`
+    <h3>Edit ${boxData.uid}</h3>
+    <input type="text" id="headingField" placeholder="Optional Heading" value="${boxData.heading||''}">
+    <textarea>${boxData.text||""}</textarea><br>
+    <input type="password" id="pwField" placeholder="Set/Change Password (optional)" value="${boxData.password||""}"><br>
+    <button id="saveBtn">Save</button><button id="cancelBtn">Cancel</button>
+  `;
+  document.body.appendChild(editor);
+  const ta=editor.querySelector("textarea"); ta.focus();
+  editor.querySelector("#saveBtn").onclick=()=>{
+    boxData.heading=editor.querySelector("#headingField").value.trim();
+    boxData.text=ta.value;
+    const pw=editor.querySelector("#pwField").value.trim();
+    boxData.password=pw||"";
+    saveState();
+    editor.remove();
+    renderAll();
+  };
+  editor.querySelector("#cancelBtn").onclick=()=>editor.remove();
+}
+
+function renderAll(){grid.innerHTML=""; boxesState.forEach(b=>createBox(b));}
+
+// ---- Events ----
+addBtn.onclick=()=>{const color=hslToHex(hue,70,50); hue=(hue+47)%360; const newBox={id:"b"+Date.now(),uid:generateShortHexId(),color,text:"",heading:"",password:""}; boxesState.push(newBox); createBox(newBox); saveState();};
+
+selectBtn.onclick=()=>{selectMode=!selectMode; selectBtn.classList.toggle("active",selectMode); deleteSelectedBtn.style.display=selectMode?"inline-block":"none"; document.querySelectorAll(".box").forEach(b=>b.classList.remove("selected"));};
+deleteSelectedBtn.onclick=()=>{const selected=document.querySelectorAll(".box.selected"); const ids=Array.from(selected).map(b=>b.dataset.id); boxesState=boxesState.filter(b=>!ids.includes(b.id)); saveState(); selected.forEach(b=>b.remove()); deleteSelectedBtn.style.display="none"; selectBtn.classList.remove("active"); selectMode=false;};
+
+// ---- Secure JSON ----
+downloadBtn.onclick=async()=>{
+  const pw=prompt("Enter master password to encrypt JSON:"); if(!pw)return;
+  const enc=await encryptJSON(boxesState,pw);
+  const blob=new Blob([enc],{type:"application/octet-stream"}); const url=URL.createObjectURL(blob);
+  const a=document.createElement("a"); a.href=url; a.download="boxes_secure.json"; a.click(); URL.revokeObjectURL(url);
+};
+
+uploadBtn.onclick=()=>fileInput.click();
+fileInput.onchange=async(e)=>{
+  const file=e.target.files[0]; if(!file)return;
+  const pw=prompt("Enter master password to decrypt JSON:"); if(!pw)return;
+  const reader=new FileReader();
+  reader.onload=async(ev)=>{
+    try{
+      const buffer=new Uint8Array(ev.target.result);
+      const imported=await decryptJSON(buffer,pw);
+      if(Array.isArray(imported)){boxesState=imported; saveState(); renderAll();}
+      else{alert("Invalid JSON structure");}
+    }catch(err){alert("Decryption failed: "+err.message);}
+  };
+  reader.readAsArrayBuffer(file);
+};
+
+renderAll();
+})();
+</script>
+</body>
+</html>
